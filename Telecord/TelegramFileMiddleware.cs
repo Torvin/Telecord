@@ -11,10 +11,11 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Telecord.Options;
 using Telegram.Bot;
+using Telegram.Bot.Types.Enums;
 
 namespace Telecord
 {
-    public class TelegramFileMiddleware
+    class TelegramFileMiddleware
     {
         private static readonly Dictionary<string, string> ContentTypeByExtension = new Dictionary<string, string>
         {
@@ -28,21 +29,42 @@ namespace Telecord
         private readonly Tokens _tokens;
         private readonly TelegramUrlService _urlService;
         private readonly ILogger<TelegramFileMiddleware> _logger;
+        private readonly ChatOptions _chatOptions;
 
         private readonly TelegramBotClient _telegram;
         private readonly HttpClient _httpClient = new HttpClient();
 
-        public TelegramFileMiddleware(RequestDelegate next, IOptions<Tokens> tokens, TelegramUrlService urlService, ILogger<TelegramFileMiddleware> logger)
+        public TelegramFileMiddleware(RequestDelegate next, IOptions<Tokens> tokens, TelegramUrlService urlService, ILogger<TelegramFileMiddleware> logger, IOptions<ChatOptions> chatOptions)
         {
             _next = next;
             _tokens = tokens.Value;
             _urlService = urlService;
             _logger = logger;
-
+            _chatOptions = chatOptions.Value;
             _telegram = new TelegramBotClient(tokens.Value.Telegram);
         }
 
         public async Task InvokeAsync(HttpContext context)
+        {
+            try
+            {
+                await Process(context);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    await _telegram.SendMessage(_chatOptions.SendErrorsTo, $"Error serving file {context.Request.GetEncodedUrl()}\n<pre>{TelegramUtils.Escape(ex.ToString())}</pre>", parseMode: ParseMode.Html);
+                }
+                catch (Exception ex2)
+                {
+                    _logger.LogError(ex2, "Unable to report error");
+                }
+                throw;
+            }
+        }
+
+        public async Task Process(HttpContext context)
         {
             var url = context.Request.GetEncodedUrl();
             var fileId = _urlService.GetFileId(url);
